@@ -37,7 +37,7 @@ supabase() { npx --yes supabase --workdir "$SB_WORKDIR" "$@"; }
 supabase_up() {
   mkdir -p "$SB_WORKDIR/supabase"
   grep -v '^content_path' supabase/config.toml \
-    | sed 's/^project_id = .*/project_id = "deskcrm-local"/' > "$SB_WORKDIR/supabase/config.toml"
+    | sed -e 's/^project_id = .*/project_id = "deskcrm-local"/' -e 's/^\[inbucket\]$/[local_smtp]/' > "$SB_WORKDIR/supabase/config.toml"
   grep -qx '.deskcrm-local/' .git/info/exclude 2>/dev/null || echo '.deskcrm-local/' >> .git/info/exclude
   if supabase status >/dev/null 2>&1; then return; fi
   supabase start -x "$SUPABASE_EXCLUDE"
@@ -156,7 +156,7 @@ ensure_image() {
 }
 
 build_image() {
-  docker build -f docker/deskcrm/Dockerfile \
+  docker build --load -f docker/deskcrm/Dockerfile \
     --build-arg APP_VERSION="local-$(git rev-parse --short HEAD)" -t "$IMAGE" .
 }
 
