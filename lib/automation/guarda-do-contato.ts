@@ -62,7 +62,11 @@
  * recusa, pelo motivo acima.
  */
 import type { ActionCtx } from "@/lib/automation/types";
-import { recusaRegistrada } from "@/lib/lgpd/recusa-registrada";
+import {
+  RECUSA_DO_ATENDIMENTO_AUTOMATIZADO,
+  recusaRegistrada,
+  recusouAtendimentoAutomatizado,
+} from "@/lib/lgpd/recusa-registrada";
 
 export type MotivoDeBloqueio = "no_contact" | "contact_blocked" | "no_phone" | "consent_declined";
 
@@ -73,9 +77,13 @@ export interface ContatoLiberadoParaEnvio {
 
 interface ContatoDoContexto {
   id: string;
+  is_anonymized?: boolean;
+  is_personal?: boolean;
   is_blocked?: boolean;
   phone_number?: string | null;
+  social_identity?: string | null;
   consent?: unknown;
+  force_human?: boolean;
 }
 
 export type ResultadoDaGuarda =
@@ -98,4 +106,93 @@ export function checarGuardasDeContato(
   // `granted: false` da ficha: `lib/lgpd/recusa-registrada.ts`.
   if (recusaRegistrada(contact.consent)) return { ok: false, reason: "consent_declined" };
   return { ok: true, contact: { id: contact.id, phone_number: contact.phone_number } };
+}
+
+/**
+ * A guarda da mensagem ESCRITA PELA IA (`send_ai_message`): as 4 de cima, mais as duas que valem só quando quem fala
+ * é o agente.
+ *
+ * - O titular recusou o atendimento automatizado (`consent.automated_service`): a mensagem de IA não é enviada. A
+ *   régua e o motivo são os MESMOS da devolução ao agente (`recusouAtendimentoAutomatizado` e a constante, em
+ *   `lib/lgpd/recusa-registrada.ts`): com a finalidade presente, só a concessão explícita libera.
+ * - O contato está marcado para atendimento sempre humano (`force_human`): idem, com o motivo que a devolução já usa.
+ *
+ * Fica FORA de `checarGuardasDeContato` de propósito: o texto fixo que a empresa escreveu (`send_whatsapp_message`), o
+ * pedido de nota e o encaixe da agenda não são atendimento por IA, e a recusa de receber mensagens tem finalidade
+ * própria (`marketing`, o gate de cima). A ausência continua não sendo recusa.
+ */
+export type MotivoDeBloqueioDaIA =
+  | MotivoDeBloqueio
+  | typeof RECUSA_DO_ATENDIMENTO_AUTOMATIZADO
+  | "contato_sempre_humano";
+
+export type ResultadoDaGuardaDaIA =
+  | { ok: true; contact: ContatoLiberadoParaEnvio }
+  | { ok: false; reason: MotivoDeBloqueioDaIA };
+
+export function checarGuardasDeContatoParaIA(
+  ctx: Pick<ActionCtx, "context"> & Partial<ActionCtx>,
+): ResultadoDaGuardaDaIA {
+  const guarda = checarGuardasDeContato(ctx);
+  if (!guarda.ok) return guarda;
+  const contact = ctx.context.contact as ContatoDoContexto;
+  // A recusa vem antes da marca: quem registra a recusa também liga a marca, e o motivo que explica é o do titular.
+  if (recusouAtendimentoAutomatizado(contact.consent)) {
+    return { ok: false, reason: RECUSA_DO_ATENDIMENTO_AUTOMATIZADO };
+  }
+  if (contact.force_human === true) return { ok: false, reason: "contato_sempre_humano" };
+  return guarda;
+}
+
+/**
+ * A MESMA guarda, SEM exigir telefone (#5932).
+ *
+ * A resposta privada do Instagram alcança quem comentou pelo id da conta social,
+ * não por um número — e o comentário nasce sem telefone. Reusar
+ * `checarGuardasDeContato` faria a ação nunca disparar (`no_phone` em 100% dos
+ * casos), que é o oposto do que ela existe para fazer.
+ *
+ * O que NÃO muda: contato inexistente, bloqueado e recusa registrada continuam
+ * barrando. É a régua de conformidade compartilhada, não uma lista nova.
+ */
+export type MotivoDeBloqueioSemTelefone =
+  | "no_contact"
+  | "contato_anonimizado"
+  | "contato_pessoal"
+  | "contact_blocked"
+  | "consent_declined";
+
+export type ResultadoDaGuardaSemTelefone =
+  | {
+      ok: true;
+      contact: { id: string; phone_number: string | null; social_identity: string | null };
+    }
+  | { ok: false; reason: MotivoDeBloqueioSemTelefone };
+
+export function checarGuardasDoContatoSemTelefone(
+  contact: ContatoDoContexto | undefined,
+): ResultadoDaGuardaSemTelefone {
+  if (!contact) return { ok: false, reason: "no_contact" };
+  // LGPD: a ficha anonimizada não é mais a pessoa que comentou. O comentário
+  // continua na tabela (a chave de reentrega precisa dele), mas o direito ao
+  // apagamento vence a automação que estava na fila.
+  if (contact.is_anonymized) return { ok: false, reason: "contato_anonimizado" };
+  if (contact.is_personal) return { ok: false, reason: "contato_pessoal" };
+  if (contact.is_blocked) return { ok: false, reason: "contact_blocked" };
+  if (recusaRegistrada(contact.consent)) return { ok: false, reason: "consent_declined" };
+  return {
+    ok: true,
+    contact: {
+      id: contact.id,
+      phone_number: contact.phone_number ?? null,
+      social_identity: contact.social_identity ?? null,
+    },
+  };
+}
+
+/** A mesma guarda, a partir do contexto do motor (compatibilidade das chamadas antigas). */
+export function checarGuardasDeContatoSemTelefone(
+  ctx: Pick<ActionCtx, "context">,
+): ResultadoDaGuardaSemTelefone {
+  return checarGuardasDoContatoSemTelefone(ctx.context.contact as ContatoDoContexto | undefined);
 }
