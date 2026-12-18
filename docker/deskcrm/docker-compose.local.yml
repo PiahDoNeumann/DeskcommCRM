@@ -29,7 +29,7 @@ services:
         condition: service_started
 
   waha:
-    image: devlikeapro/waha:latest-2026.7.2
+    image: devlikeapro/waha:latest-2026.11.1
     restart: unless-stopped
     ports:
       # Dashboard do WAHA comanda a sessão do WhatsApp: só desta máquina.
@@ -40,6 +40,7 @@ services:
       WHATSAPP_HOOK_EVENTS: "message.any,message.ack,message.edited,message.revoked,session.status,state.change"
       WHATSAPP_HOOK_HMAC: ${WAHA_HMAC_SECRET}
       WHATSAPP_DEFAULT_ENGINE: NOWEB
+      WAHA_NOWEB_WA_VERSION: auto-web
       WAHA_DASHBOARD_ENABLED: "true"
       WHATSAPP_RESTART_ALL_SESSIONS: "True"
     volumes:
