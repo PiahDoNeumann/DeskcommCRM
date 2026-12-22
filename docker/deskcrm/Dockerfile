@@ -47,7 +47,13 @@ ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
     NEXT_TELEMETRY_DISABLED=1 \
     NODE_OPTIONS=--max-old-space-size=${NODE_HEAP_MB}
 
-RUN pnpm build
+# O typecheck é a parte que mais come memória do build (~9 GB) e roda à parte
+# (`pnpm typecheck`), então a imagem local não o repete. SKIP_TYPECHECK=0 liga de volta.
+ARG SKIP_TYPECHECK=1
+RUN if [ "$SKIP_TYPECHECK" = "1" ]; then \
+      sed -i 's/^  reactStrictMode: true,$/&\n  typescript: { ignoreBuildErrors: true },/' next.config.ts \
+      && grep -q 'ignoreBuildErrors' next.config.ts; \
+    fi && pnpm build
 
 # pdfjs + canvas nativo dentro do standalone (mesmo passo do Dockerfile da raiz).
 # O worker compilado também os usa: ficam FORA do bundle e são resolvidos daqui.
